@@ -61,6 +61,9 @@ final class HotkeyMonitor {
         }
 
         globalKeyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            if event.cgEvent?.getIntegerValueField(.eventSourceUserData) == LiveTextInjector.syntheticEventTag {
+                return
+            }
             let keyCode = event.keyCode
             MainActor.assumeIsolated {
                 self?.handleKeyDown(keyCode: keyCode)
@@ -68,6 +71,9 @@ final class HotkeyMonitor {
         }
 
         localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            if event.cgEvent?.getIntegerValueField(.eventSourceUserData) == LiveTextInjector.syntheticEventTag {
+                return event
+            }
             let keyCode = event.keyCode
             MainActor.assumeIsolated {
                 self?.handleKeyDown(keyCode: keyCode)

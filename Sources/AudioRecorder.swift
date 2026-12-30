@@ -27,20 +27,25 @@ private final class PCMBufferStore: @unchecked Sendable {
     private let lock = NSLock()
     private var samples = Data()
     private var pendingFlush = Data()
+    private var liveFloatBuffer: [Float] = []
     private var peak: Float = 0
     private var lastLevelReportTime: TimeInterval = 0
     private let checkpointURL: URL?
+    private let onLiveSamples: (@Sendable ([Float]) -> Void)?
     private let flushQueue = DispatchQueue(label: "dev.persianflow.pcm-flush", qos: .utility)
     private let flushThresholdBytes = 48_000 // ~1.5s of 16kHz 16-bit mono PCM
+    private let liveChunkSamples = 1_280 // 80ms of 16kHz mono float PCM
 
-    init(checkpointURL: URL? = nil) {
+    init(checkpointURL: URL? = nil, onLiveSamples: (@Sendable ([Float]) -> Void)? = nil) {
         self.checkpointURL = checkpointURL
+        self.onLiveSamples = onLiveSamples
     }
 
     func reset() {
         lock.lock()
         samples.removeAll(keepingCapacity: true)
         pendingFlush.removeAll(keepingCapacity: true)
+        liveFloatBuffer.removeAll(keepingCapacity: true)
         peak = 0
         lastLevelReportTime = 0
         lock.unlock()
@@ -50,17 +55,25 @@ private final class PCMBufferStore: @unchecked Sendable {
         let byteCount = frameCount * MemoryLayout<Int16>.size
         var sumSq: Double = 0
         var localPeak: Float = 0
+        var floatChunk: [Float] = []
+        if onLiveSamples != nil {
+            floatChunk.reserveCapacity(frameCount)
+        }
 
         for i in 0..<frameCount {
             let normalized = Float(int16Ptr[i]) / 32768.0
             let absVal = abs(normalized)
             if absVal > localPeak { localPeak = absVal }
             sumSq += Double(normalized * normalized)
+            if onLiveSamples != nil {
+                floatChunk.append(normalized)
+            }
         }
         let rms = frameCount > 0 ? Float(sqrt(sumSq / Double(frameCount))) : 0
 
         let rawPtr = UnsafeRawPointer(int16Ptr).assumingMemoryBound(to: UInt8.self)
         var chunkToFlush: Data?
+        var liveBatchToEmit: [Float]?
 
         lock.lock()
         samples.append(rawPtr, count: byteCount)
@@ -69,6 +82,14 @@ private final class PCMBufferStore: @unchecked Sendable {
             if pendingFlush.count >= flushThresholdBytes {
                 chunkToFlush = pendingFlush
                 pendingFlush = Data()
+            }
+        }
+        if onLiveSamples != nil {
+            liveFloatBuffer.append(contentsOf: floatChunk)
+            if liveFloatBuffer.count >= liveChunkSamples {
+                liveBatchToEmit = liveFloatBuffer
+                liveFloatBuffer = []
+                liveFloatBuffer.reserveCapacity(liveChunkSamples)
             }
         }
         if localPeak > peak { peak = localPeak }
@@ -84,6 +105,9 @@ private final class PCMBufferStore: @unchecked Sendable {
                 Self.appendToDisk(chunk, url: url)
             }
         }
+        if let batch = liveBatchToEmit, let callback = onLiveSamples {
+            callback(batch)
+        }
 
         return (rms, shouldReport)
     }
@@ -92,9 +116,15 @@ private final class PCMBufferStore: @unchecked Sendable {
         lock.lock()
         let pcm = samples
         let peakVal = peak
+        let remainingLive = liveFloatBuffer
         samples.removeAll(keepingCapacity: false)
         pendingFlush.removeAll(keepingCapacity: false)
+        liveFloatBuffer.removeAll(keepingCapacity: false)
         lock.unlock()
+
+        if !remainingLive.isEmpty, let callback = onLiveSamples {
+            callback(remainingLive)
+        }
 
         if let url = checkpointURL {
             flushQueue.sync {
@@ -168,8 +198,12 @@ private final class AudioCaptureSession: @unchecked Sendable {
     private let store: PCMBufferStore
     let inputSampleRate: Double
 
-    init(checkpointURL: URL?, onLevel: @escaping @Sendable (Float) -> Void) throws {
-        self.store = PCMBufferStore(checkpointURL: checkpointURL)
+    init(
+        checkpointURL: URL?,
+        onLiveSamples: (@Sendable ([Float]) -> Void)?,
+        onLevel: @escaping @Sendable (Float) -> Void
+    ) throws {
+        self.store = PCMBufferStore(checkpointURL: checkpointURL, onLiveSamples: onLiveSamples)
         let inputNode = engine.inputNode
         let inputFormat = inputNode.outputFormat(forBus: 0)
 
@@ -260,14 +294,20 @@ final class AudioRecorder {
         }
     }
 
-    func start(checkpointURL: URL? = nil) throws {
+    func start(
+        checkpointURL: URL? = nil,
+        onLiveSamples: (@Sendable ([Float]) -> Void)? = nil
+    ) throws {
         guard Self.authorizationStatus == .authorized else {
             throw AudioRecorderError.permissionDenied
         }
 
         cancel()
 
-        let capturedSession = try AudioCaptureSession(checkpointURL: checkpointURL) { [weak self] level in
+        let capturedSession = try AudioCaptureSession(
+            checkpointURL: checkpointURL,
+            onLiveSamples: onLiveSamples
+        ) { [weak self] level in
             Task { @MainActor [weak self] in
                 self?.onAudioLevel?(level)
             }

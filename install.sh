@@ -2,7 +2,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="${0:A:h}"
-APP_NAME="PersianFlow"
+APP_NAME="Pechpech"
 BUNDLE_ID="${PERSIANFLOW_BUNDLE_ID:-dev.persianflow.app}"
 SIGN_IDENTITY="${PERSIANFLOW_SIGN_IDENTITY:-PersianFlow Local Dev}"
 LOGIN_KEYCHAIN="$HOME/Library/Keychains/login.keychain-db"
@@ -29,15 +29,7 @@ for arg in "$@"; do
     esac
 done
 
-if [[ ! -x /opt/homebrew/bin/whisper-server && ! -x /usr/local/bin/whisper-server ]]; then
-    if command -v brew >/dev/null 2>&1; then
-        echo "Installing whisper-cpp via Homebrew..."
-        brew install whisper-cpp
-    else
-        echo "Error: whisper-server not found. Please install whisper-cpp (brew install whisper-cpp) first." >&2
-        exit 1
-    fi
-fi
+"$SCRIPT_DIR/scripts/build-tinyasr.sh"
 
 if [[ "$SKIP_MODEL" == false ]]; then
     "$SCRIPT_DIR/scripts/download-model.sh"
@@ -99,13 +91,16 @@ EOF
 rm -rf "$BUILD_APP"
 mkdir -p "$BUILD_APP/Contents/MacOS" "$BUILD_APP/Contents/Resources"
 
+TINYASR_DIR="$SCRIPT_DIR/build/tinyasr"
 ARCH="$(uname -m)"
-echo "Building $APP_NAME ($ARCH, Swift 6)..."
+echo "Building $APP_NAME ($ARCH, Swift 6 + TinyASR native)..."
 swiftc \
     -O \
     -swift-version 6 \
     -parse-as-library \
     -target "${ARCH}-apple-macos14.0" \
+    -import-objc-header "$SCRIPT_DIR/Sources/TinyASRBridge.h" \
+    -I "$TINYASR_DIR/include" \
     -framework AppKit \
     -framework SwiftUI \
     -framework AVFoundation \
@@ -116,9 +111,11 @@ swiftc \
     -framework QuartzCore \
     -framework UniformTypeIdentifiers \
     "$SCRIPT_DIR/Sources/"*.swift \
+    "$TINYASR_DIR/libtinyasr.a" \
     -o "$BUILD_APP/Contents/MacOS/$APP_NAME"
 
 cp "$SCRIPT_DIR/Resources/Info.plist" "$BUILD_APP/Contents/Info.plist"
+cp "$SCRIPT_DIR/Resources/AppIcon.icns" "$BUILD_APP/Contents/Resources/AppIcon.icns"
 /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $BUNDLE_ID" "$BUILD_APP/Contents/Info.plist"
 
 if [[ "$USE_ADHOC" == false ]] && ensure_local_signing_cert; then
@@ -132,10 +129,12 @@ fi
 mkdir -p "$INSTALL_DIR" "$LAUNCH_AGENTS_DIR"
 
 launchctl bootout "gui/$USER_UID/$BUNDLE_ID" 2>/dev/null || true
+pkill -x "PersianFlow" 2>/dev/null || true
 pkill -x "$APP_NAME" 2>/dev/null || true
 pkill -f "whisper-server.*--port 18178" 2>/dev/null || true
+sleep 0.5
 
-rm -rf "$INSTALL_APP"
+rm -rf "$INSTALL_APP" "$INSTALL_DIR/PersianFlow.app" "$SCRIPT_DIR/build/PersianFlow.app"
 cp -R "$BUILD_APP" "$INSTALL_APP"
 
 if [[ "$RESET_PERMISSIONS" == true ]]; then

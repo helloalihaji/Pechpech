@@ -2,6 +2,9 @@
 set -euo pipefail
 
 SCRIPT_DIR="${0:A:h}"
+TINYASR_DIR="$SCRIPT_DIR/build/tinyasr"
+"$SCRIPT_DIR/scripts/build-tinyasr.sh"
+
 TMP_BIN="$(mktemp -t persianflow-tests)"
 trap 'rm -f "$TMP_BIN"' EXIT
 
@@ -14,6 +17,8 @@ swiftc \
     -warnings-as-errors \
     -parse-as-library \
     -target "${ARCH}-apple-macos14.0" \
+    -import-objc-header "$SCRIPT_DIR/Sources/TinyASRBridge.h" \
+    -I "$TINYASR_DIR/include" \
     -framework AppKit \
     -framework SwiftUI \
     -framework AVFoundation \
@@ -25,6 +30,7 @@ swiftc \
     -framework UniformTypeIdentifiers \
     "${SOURCES[@]}" \
     "$SCRIPT_DIR/Tests/VerifyPersianFlow.swift" \
+    "$TINYASR_DIR/libtinyasr.a" \
     -o "$TMP_BIN"
 
 "$TMP_BIN"

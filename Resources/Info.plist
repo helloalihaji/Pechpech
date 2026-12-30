@@ -5,13 +5,17 @@
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
     <key>CFBundleExecutable</key>
-    <string>PersianFlow</string>
+    <string>Pechpech</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
     <string>dev.persianflow.app</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
-    <string>PersianFlow</string>
+    <string>Pechpech</string>
+    <key>CFBundleDisplayName</key>
+    <string>Pechpech</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
@@ -25,6 +29,6 @@
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSMicrophoneUsageDescription</key>
-    <string>PersianFlow records your voice locally on your Mac to transcribe Persian speech offline using persian-v3-turbo.</string>
+    <string>Pechpech records your voice locally on your Mac to transcribe Persian speech offline using TinyASR.</string>
 </dict>
 </plist>

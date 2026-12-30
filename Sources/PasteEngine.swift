@@ -145,6 +145,8 @@ final class PasteEngine {
         }
         down.flags = .maskCommand
         up.flags = .maskCommand
+        down.setIntegerValueField(.eventSourceUserData, value: LiveTextInjector.syntheticEventTag)
+        up.setIntegerValueField(.eventSourceUserData, value: LiveTextInjector.syntheticEventTag)
         down.post(tap: .cghidEventTap)
         up.post(tap: .cghidEventTap)
     }

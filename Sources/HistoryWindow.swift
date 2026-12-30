@@ -276,7 +276,7 @@ final class HistoryWindowController {
             backing: .buffered,
             defer: false
         )
-        w.title = "PersianFlow · Transcript Vault"
+        w.title = "Pechpech · Transcript Vault"
         w.contentView = hosting
         w.center()
         w.isReleasedWhenClosed = false

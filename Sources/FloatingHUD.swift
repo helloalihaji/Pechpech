@@ -90,7 +90,7 @@ private struct FloatingHUDContentView: View {
     private var labelText: some View {
         switch model.state {
         case .loadingModel:
-            Text("Loading persian-v3-turbo…")
+            Text("Loading TinyASR…")
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(.white.opacity(0.90))
         case .recording:

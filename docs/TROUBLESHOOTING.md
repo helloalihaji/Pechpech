@@ -16,22 +16,21 @@ PersianFlow needs macOS **Accessibility** permission to monitor global modifier 
 1. Open **System Settings → Privacy & Security → Microphone** and enable **PersianFlow**.
 2. Or click the PersianFlow Menu Bar icon → **Grant / Open Microphone Settings…**.
 
-## 3. "persian-v3-turbo is loading…" or Model Missing
+## 3. "TinyASR is loading…" or Model Missing
 
-Ensure both `whisper-server` and the model file are present:
+Ensure the TinyASR model files (`fa.tzf` and `silero_vad.onnx`) are present:
 
 ```zsh
-which whisper-server || brew install whisper-cpp
 ls -lh "$HOME/Library/Application Support/PersianFlow/models/"
 ```
 
-If the model directory is empty, run:
+If any file is missing, download them again:
 
 ```zsh
 ./scripts/download-model.sh
 ```
 
-Then click the PersianFlow Menu Bar icon → **Preferences → Restart Whisper Engine**.
+Then click the PersianFlow Menu Bar icon → **Preferences → Reload TinyASR Engine**.
 
 ## 4. Text Copies to Clipboard Instead of Pasting
 
@@ -48,8 +47,8 @@ macOS enables **Secure Event Input** when a password field (or certain terminal/
 tail -f ~/Library/Logs/PersianFlow.log
 ```
 
-Check whether the local `whisper-server` is healthy:
+Look for a line like:
 
-```zsh
-curl -I http://127.0.0.1:18178/
+```text
+TinyASR READY in 0.31s (model=fa.tzf, langs=[fa], threads=8, tinypar=on)
 ```

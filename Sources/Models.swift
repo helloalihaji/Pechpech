@@ -132,6 +132,27 @@ enum FlowState: Equatable, Sendable {
     }
 }
 
+enum ASRModelChoice: String, CaseIterable, Sendable {
+    case bilingualEnFa = "en-fa.tzf"
+    case persianOnly = "fa.tzf"
+
+    var fileName: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .bilingualEnFa: "Bilingual Persian + English (en-fa.tzf)"
+        case .persianOnly: "Dedicated Persian (fa.tzf)"
+        }
+    }
+
+    var shortName: String {
+        switch self {
+        case .bilingualEnFa: "en-fa.tzf (EN+FA)"
+        case .persianOnly: "fa.tzf (FA)"
+        }
+    }
+}
+
 @MainActor
 final class FlowSettings {
     private let defaults = UserDefaults.standard
@@ -143,6 +164,11 @@ final class FlowSettings {
         static let restoreClipboard = "pf.restoreClipboard"
         static let showHUD = "pf.showHUD"
         static let playSounds = "pf.playSounds"
+        static let liveTyping = "pf.liveTyping"
+        static let autoLevelQuietAudio = "pf.autoLevelQuietAudio"
+        static let useWindowContext = "pf.useWindowContext"
+        static let modelChoice = "pf.modelChoice"
+        static let numberStyle = "pf.numberStyle"
         static let language = "pf.language"
     }
 
@@ -184,8 +210,49 @@ final class FlowSettings {
     }
 
     var playSounds: Bool {
-        get { defaults.object(forKey: Key.playSounds) as? Bool ?? true }
+        get { defaults.object(forKey: Key.playSounds) as? Bool ?? false }
         set { defaults.set(newValue, forKey: Key.playSounds) }
+    }
+
+    var liveTyping: Bool {
+        get { defaults.object(forKey: Key.liveTyping) as? Bool ?? true }
+        set { defaults.set(newValue, forKey: Key.liveTyping) }
+    }
+
+    var autoLevelQuietAudio: Bool {
+        get { defaults.object(forKey: Key.autoLevelQuietAudio) as? Bool ?? true }
+        set { defaults.set(newValue, forKey: Key.autoLevelQuietAudio) }
+    }
+
+    var useWindowContext: Bool {
+        get { defaults.object(forKey: Key.useWindowContext) as? Bool ?? true }
+        set { defaults.set(newValue, forKey: Key.useWindowContext) }
+    }
+
+    var modelChoice: ASRModelChoice {
+        get {
+            if let raw = defaults.string(forKey: Key.modelChoice),
+               let parsed = ASRModelChoice(rawValue: raw),
+               Self.isModelInstalled(parsed) {
+                return parsed
+            }
+            if Self.isModelInstalled(.bilingualEnFa) {
+                return .bilingualEnFa
+            }
+            return .persianOnly
+        }
+        set { defaults.set(newValue.rawValue, forKey: Key.modelChoice) }
+    }
+
+    var numberStyle: NumberDigitStyle {
+        get {
+            guard let raw = defaults.string(forKey: Key.numberStyle),
+                  let parsed = NumberDigitStyle(rawValue: raw) else {
+                return .latin
+            }
+            return parsed
+        }
+        set { defaults.set(newValue.rawValue, forKey: Key.numberStyle) }
     }
 
     var language: String {
@@ -198,21 +265,62 @@ final class FlowSettings {
         return appSupport.appendingPathComponent("PersianFlow/models", isDirectory: true)
     }
 
-    static func resolveModelURL() -> URL? {
-        let dir = modelsDirectoryURL
-        let preferred = [
-            "ggml-persian-v3-turbo-v6-q8_0.bin",
-            "ggml-persian-v3-turbo-v6-fp16.bin",
-            "ggml-persian-v3-turbo.bin",
-        ]
-        for name in preferred {
-            let candidate = dir.appendingPathComponent(name)
-            if FileManager.default.fileExists(atPath: candidate.path) {
-                return candidate
+    static var bundledModelsDirectoryURL: URL? {
+        Bundle.main.resourceURL?.appendingPathComponent("models", isDirectory: true)
+    }
+
+    private static var modelSearchDirectories: [URL] {
+        var dirs = [modelsDirectoryURL]
+        if let bundled = bundledModelsDirectoryURL {
+            dirs.append(bundled)
+        }
+        return dirs
+    }
+
+    static func isModelInstalled(_ choice: ASRModelChoice) -> Bool {
+        modelSearchDirectories.contains {
+            FileManager.default.fileExists(atPath: $0.appendingPathComponent(choice.fileName).path)
+        }
+    }
+
+    static func resolveModelURL(preferred: ASRModelChoice? = nil) -> URL? {
+        for dir in modelSearchDirectories {
+            if let preferred {
+                let candidate = dir.appendingPathComponent(preferred.fileName)
+                if FileManager.default.fileExists(atPath: candidate.path) {
+                    return candidate
+                }
+            }
+            let fallbackOrder = [
+                ASRModelChoice.bilingualEnFa.fileName,
+                ASRModelChoice.persianOnly.fileName,
+            ]
+            for name in fallbackOrder {
+                let candidate = dir.appendingPathComponent(name)
+                if FileManager.default.fileExists(atPath: candidate.path) {
+                    return candidate
+                }
+            }
+            if let contents = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil),
+               let first = contents.first(where: { $0.pathExtension == "tzf" }) {
+                return first
             }
         }
-        if let contents = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) {
-            return contents.first { $0.pathExtension == "bin" }
+        return nil
+    }
+
+    static func resolveVADModelURL() -> URL? {
+        for dir in modelSearchDirectories {
+            let candidate = dir.appendingPathComponent("silero_vad.onnx")
+            if FileManager.default.fileExists(atPath: candidate.path) { return candidate }
+        }
+        return nil
+    }
+
+    static func resolveParagraphModelURL() -> URL? {
+        for dir in modelSearchDirectories {
+            let candidate = dir.appendingPathComponent("tinypar.tpar")
+            if FileManager.default.fileExists(atPath: candidate.path) { return candidate }
         }
         return nil
     }

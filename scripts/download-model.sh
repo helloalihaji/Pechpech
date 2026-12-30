@@ -2,21 +2,24 @@
 set -euo pipefail
 
 MODEL_DIR="$HOME/Library/Application Support/PersianFlow/models"
-FP16_PATH="$MODEL_DIR/ggml-persian-v3-turbo-v6-fp16.bin"
-Q8_PATH="$MODEL_DIR/ggml-persian-v3-turbo-v6-q8_0.bin"
-MODEL_URL="https://huggingface.co/givia/whisper-large-v3-turbo-persian/resolve/main/ggml-persian-v3-turbo.bin"
+BASE_URL="https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models"
 
-QUANTIZE=true
+ASR_MODEL="fa"
 FORCE=false
+WITH_PARA=true
+
 for arg in "$@"; do
     case "$arg" in
-        --fp16) QUANTIZE=false ;;
+        --en-fa) ASR_MODEL="en-fa" ;;
+        --fa) ASR_MODEL="fa" ;;
+        --no-para) WITH_PARA=false ;;
         --force) FORCE=true ;;
         -h|--help)
-            echo "Usage: ./scripts/download-model.sh [--fp16] [--force]"
-            echo "  Default: downloads persian-v3-turbo v6 and quantizes to q8_0 (~834 MB)."
-            echo "  --fp16 : keep full FP16 model (~1.62 GB) without quantization."
-            echo "  --force: re-download even if model file already exists."
+            echo "Usage: ./scripts/download-model.sh [--fa | --en-fa] [--no-para] [--force]"
+            echo "  Default  : downloads TinyASR Persian v2 (fa.tzf, ~34 MB) + Silero VAD (~1.9 MB) + tinypar (~715 KB)."
+            echo "  --en-fa  : downloads combined English+Persian model (en-fa.tzf, ~29 MB) instead of fa.tzf."
+            echo "  --no-para: skip optional tinypar paragraphing model."
+            echo "  --force  : re-download even if model files already exist."
             exit 0
             ;;
     esac
@@ -24,29 +27,32 @@ done
 
 mkdir -p "$MODEL_DIR"
 
-if [[ "$QUANTIZE" == true && "$FORCE" == false && -f "$Q8_PATH" ]]; then
-    echo "✓ Model already present: $Q8_PATH"
-    exit 0
-fi
+download_and_gunzip() {
+    local remote_name="$1"
+    local local_name="$2"
+    local label="$3"
+    local dest="$MODEL_DIR/$local_name"
 
-if [[ "$QUANTIZE" == false && "$FORCE" == false && -f "$FP16_PATH" ]]; then
-    echo "✓ Model already present: $FP16_PATH"
-    exit 0
-fi
-
-echo "Downloading givia/whisper-large-v3-turbo-persian (v6 GGML, ~1.62 GB)..."
-curl -L --fail --retry 3 -C - -o "$FP16_PATH" "$MODEL_URL"
-
-if [[ "$QUANTIZE" == true ]]; then
-    QUANT_BIN="$(command -v whisper-quantize || echo /opt/homebrew/bin/whisper-quantize)"
-    if [[ ! -x "$QUANT_BIN" ]]; then
-        echo "whisper-quantize not found; keeping FP16 model at $FP16_PATH"
-        exit 0
+    if [[ "$FORCE" == false && -s "$dest" ]]; then
+        echo "✓ Already present: $dest ($(du -h "$dest" | awk '{print $1}'))"
+        return 0
     fi
-    echo "Quantizing model to q8_0 (~834 MB, ~5 seconds)..."
-    "$QUANT_BIN" "$FP16_PATH" "$Q8_PATH" q8_0
-    rm -f "$FP16_PATH"
-    echo "✓ Ready: $Q8_PATH"
-else
-    echo "✓ Ready: $FP16_PATH"
+
+    local tmp_gz="$MODEL_DIR/.${local_name}.gz.tmp"
+    local tmp_out="$MODEL_DIR/.${local_name}.tmp"
+    rm -f "$tmp_gz" "$tmp_out"
+
+    echo "Downloading $label ($remote_name)..."
+    curl -L --fail --retry 3 --progress-bar -o "$tmp_gz" "$BASE_URL/$remote_name"
+    gzip -dc "$tmp_gz" > "$tmp_out"
+    mv "$tmp_out" "$dest"
+    rm -f "$tmp_gz"
+    echo "✓ Ready: $dest ($(du -h "$dest" | awk '{print $1}'))"
+}
+
+download_and_gunzip "${ASR_MODEL}.tzf.gz" "${ASR_MODEL}.tzf" "TinyASR ${ASR_MODEL} model"
+download_and_gunzip "silero_vad.onnx.gz" "silero_vad.onnx" "Silero VAD"
+
+if [[ "$WITH_PARA" == true ]]; then
+    download_and_gunzip "tinypar.tpar.gz" "tinypar.tpar" "TinyPar paragraph model"
 fi

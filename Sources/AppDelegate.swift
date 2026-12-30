@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let coordinator = FlowCoordinator()
     private let historyWindow = HistoryWindowController()
+    private let dictionaryWindow = DictionaryWindowController()
     private var statusItem: NSStatusItem?
     private var permissionRetryTimer: Timer?
     private var activityToken: NSObjectProtocol?
@@ -45,6 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         permissionRetryTimer = nil
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         historyWindow.close()
+        dictionaryWindow.close()
         coordinator.shutdown()
         if let token = activityToken {
             ProcessInfo.processInfo.endActivity(token)
@@ -120,7 +122,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .loadingModel:
             symbolName = "arrow.trianglehead.2.clockwise"
         case .idle, .notice:
-            let ready = coordinator.hotkeyMonitor.isRunning && AXHelpers.isTrusted() && coordinator.whisperEngine.isReady
+            let ready = coordinator.hotkeyMonitor.isRunning && AXHelpers.isTrusted() && coordinator.asrEngine.isReady
             symbolName = ready ? "waveform.circle.fill" : "waveform.circle"
         case .recording:
             symbolName = "mic.circle.fill"
@@ -131,7 +133,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         let config = NSImage.SymbolConfiguration(pointSize: 13.5, weight: .medium)
-        let image = NSImage(systemSymbolName: symbolName, accessibilityDescription: "PersianFlow")?
+        let image = NSImage(systemSymbolName: symbolName, accessibilityDescription: "Pechpech")?
             .withSymbolConfiguration(config)
         image?.isTemplate = !state.isActiveRecording
         button.image = image
@@ -145,7 +147,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let settings = coordinator.settings
         let axTrusted = AXHelpers.isTrusted()
         let micOK = AudioRecorder.authorizationStatus == .authorized
-        let engineReady = coordinator.whisperEngine.isReady
+        let engineReady = coordinator.asrEngine.isReady
 
         if axTrusted && !coordinator.hotkeyMonitor.isRunning {
             ensureMonitoringOrWaitForTrust()
@@ -157,7 +159,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else if !micOK {
             (statusText, dotColor) = ("Needs Microphone Permission", .systemOrange)
         } else if !engineReady {
-            (statusText, dotColor) = ("Loading persian-v3-turbo…", .systemYellow)
+            (statusText, dotColor) = ("Loading TinyASR…", .systemYellow)
         } else {
             (statusText, dotColor) = ("Ready · \(settings.triggerMode.shortHint) \(settings.triggerKey.shortSymbol)", .systemGreen)
         }
@@ -284,13 +286,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         settingsMenu.addItem(modeItem)
 
         settingsMenu.addItem(.separator())
+        settingsMenu.addItem(makeToggle("Live Typing While Speaking", isOn: settings.liveTyping, action: #selector(toggleLiveTyping)))
+        settingsMenu.addItem(makeToggle("Auto-Level Quiet Speech", isOn: settings.autoLevelQuietAudio, action: #selector(toggleAutoLevel)))
+        settingsMenu.addItem(makeToggle("Use Active Window Context", isOn: settings.useWindowContext, action: #selector(toggleWindowContext)))
+
+        let numberItem = NSMenuItem(title: "Numbers: \(settings.numberStyle.title)", action: nil, keyEquivalent: "")
+        let numberMenu = NSMenu()
+        for style in NumberDigitStyle.allCases {
+            let item = NSMenuItem(title: style.title, action: #selector(selectNumberStyle(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = style.rawValue
+            item.state = (style == settings.numberStyle) ? .on : .off
+            numberMenu.addItem(item)
+        }
+        numberItem.submenu = numberMenu
+        settingsMenu.addItem(numberItem)
+
+        let modelChoiceItem = NSMenuItem(title: "Model: \(settings.modelChoice.shortName)", action: nil, keyEquivalent: "")
+        let modelChoiceMenu = NSMenu()
+        for choice in ASRModelChoice.allCases {
+            let installed = FlowSettings.isModelInstalled(choice)
+            let label = installed ? choice.title : "\(choice.title) (not downloaded)"
+            let item = NSMenuItem(title: label, action: installed ? #selector(selectModelChoice(_:)) : nil, keyEquivalent: "")
+            item.target = self
+            item.representedObject = choice.rawValue
+            item.isEnabled = installed
+            item.state = (choice == settings.modelChoice) ? .on : .off
+            modelChoiceMenu.addItem(item)
+        }
+        modelChoiceItem.submenu = modelChoiceMenu
+        settingsMenu.addItem(modelChoiceItem)
+
+        let dictCount = coordinator.dictionary.terms.count
+        let dictTitle = dictCount > 0 ? "Custom Dictionary… (\(dictCount) terms)" : "Custom Dictionary…"
+        let dictItem = NSMenuItem(title: dictTitle, action: #selector(openCustomDictionary), keyEquivalent: "")
+        dictItem.target = self
+        settingsMenu.addItem(dictItem)
+
+        settingsMenu.addItem(.separator())
         settingsMenu.addItem(makeToggle("Double-Tap for Hands-Free", isOn: settings.doubleTapHandsFree, action: #selector(toggleDoubleTap)))
         settingsMenu.addItem(makeToggle("Restore Previous Clipboard", isOn: settings.restoreClipboard, action: #selector(toggleRestoreClipboard)))
         settingsMenu.addItem(makeToggle("Show Floating Indicator", isOn: settings.showHUD, action: #selector(toggleShowHUD)))
         settingsMenu.addItem(makeToggle("Sound Feedback", isOn: settings.playSounds, action: #selector(togglePlaySounds)))
 
         settingsMenu.addItem(.separator())
-        let modelInfo = NSMenuItem(title: "Model: \(coordinator.whisperEngine.activeModelName)", action: nil, keyEquivalent: "")
+        let modelInfo = NSMenuItem(title: "Engine: \(coordinator.asrEngine.activeModelName)", action: nil, keyEquivalent: "")
         modelInfo.isEnabled = false
         settingsMenu.addItem(modelInfo)
 
@@ -298,7 +338,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         recordingsFolder.target = self
         settingsMenu.addItem(recordingsFolder)
 
-        let restartItem = NSMenuItem(title: "Restart Whisper Engine", action: #selector(restartEngine), keyEquivalent: "")
+        let restartItem = NSMenuItem(title: "Reload TinyASR Engine", action: #selector(restartEngine), keyEquivalent: "")
         restartItem.target = self
         settingsMenu.addItem(restartItem)
 
@@ -311,7 +351,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         menu.addItem(.separator())
 
-        let quitItem = NSMenuItem(title: "Quit PersianFlow", action: #selector(quitApp), keyEquivalent: "q")
+        let quitItem = NSMenuItem(title: "Quit Pechpech", action: #selector(quitApp), keyEquivalent: "q")
         quitItem.target = self
         menu.addItem(quitItem)
     }
@@ -370,6 +410,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         coordinator.updateHotkeySettings()
     }
 
+    @objc private func toggleLiveTyping() {
+        coordinator.settings.liveTyping.toggle()
+    }
+
+    @objc private func toggleAutoLevel() {
+        coordinator.settings.autoLevelQuietAudio.toggle()
+    }
+
+    @objc private func toggleWindowContext() {
+        coordinator.settings.useWindowContext.toggle()
+    }
+
+    @objc private func selectNumberStyle(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let style = NumberDigitStyle(rawValue: raw) else { return }
+        coordinator.settings.numberStyle = style
+    }
+
+    @objc private func selectModelChoice(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let choice = ASRModelChoice(rawValue: raw),
+              FlowSettings.isModelInstalled(choice) else { return }
+        guard choice != coordinator.settings.modelChoice else { return }
+        coordinator.settings.modelChoice = choice
+        coordinator.reloadEngine()
+    }
+
+    @objc private func openCustomDictionary() {
+        dictionaryWindow.show(coordinator: coordinator)
+    }
+
     @objc private func toggleDoubleTap() {
         coordinator.settings.doubleTapHandsFree.toggle()
         coordinator.updateHotkeySettings()
@@ -411,7 +482,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func restartEngine() {
-        coordinator.bootEngine()
+        coordinator.reloadEngine()
     }
 
     @objc private func openDebugLog() {
